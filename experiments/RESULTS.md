@@ -126,3 +126,24 @@ The after-balance LightGBM, given the same validation transfers two ways:
   model keeps the hour: it is honest decision-time data, but it does not carry the result.
 - The deployable LightGBM here (0.9977) and in experiment 1b (0.9999) differ only by the order
   the training rows were loaded in: the noise floor again.
+
+## 2026-12-02: experiment 3b, imbalance handling
+
+- **Command.** `python scripts/imbalance.py`. Stable LightGBM (experiment 3a), deployable
+  features, each setting trained in two row orders. Brier score and mean score from the first.
+  Validation fraud rate 1.00%; training 0.18%.
+
+| setting | training rows | val PR-AUC (2 orders) | Brier | mean score | seconds |
+|---|---|---|---|---|---|
+| no weighting | 2,529,536 | 0.9984 to 0.9999 | 0.00003 | 0.0099 | 8 |
+| class weight 564 (neg/pos) | 2,529,536 | 0.9984 to 0.9999 | 0.00004 | 0.0103 | 10 |
+| class weight 10 | 2,529,536 | 0.9984 to 1.0000 | 0.00002 | 0.0100 | 9 |
+| undersample honest to 10% | 256,865 | 1.0000 to 1.0000 | 0.00001 | 0.0101 | 1 |
+
+**Reading.** Every setting is inside the noise floor of the others: PR-AUC 0.998 to 1.000,
+Brier scores near zero. The usual advice for rare classes (weight them, or resample) matters
+when the model struggles to separate them; here it separates PaySim's fraud almost perfectly, so
+there is nothing for weighting to fix. Class weights also distort probabilities in general (each
+fraud counts 564 times), which then needs undoing by calibration. Undersampling trains 8 times
+faster on a tenth of the rows. **Chosen: no weighting** (simplest, no distortion); training takes
+8 s, so speed does not decide it. A harder, real dataset could change this answer.
