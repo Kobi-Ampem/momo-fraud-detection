@@ -285,3 +285,31 @@ calibration on test: ECE 0.00012, mean probability 0.0260 against fraud rate 0.0
   mean probability 0.0260 against a fraud rate of 0.0261), because nearly every score is
   close to 0 or 1.
 - The after-balance model's 1.0000 would not survive production (experiment 2).
+
+## 2026-12-02: reasons on the test window
+
+- **Command.** The served model; TreeSHAP contributions from LightGBM (`pred_contrib`), first
+  reason = largest positive contribution (`fraud.reasons.top`). Contributions plus bias equal
+  the raw score exactly (tested).
+
+**Blocked transfers (2,137, all fraud), first reason:**
+
+| reason | transfers | share |
+|---|---|---|
+| empties the payer's account | 2,031 | 95.0% |
+| amount | 55 | 2.6% |
+| payer's balance before the transfer | 51 | 2.4% |
+
+**The 1% of allowed honest transfers that scored highest (813), first reason:**
+
+| reason | transfers | share |
+|---|---|---|
+| time of day | 308 | 37.9% |
+| amount | 252 | 31.0% |
+| payee's balance before the transfer | 219 | 26.9% |
+| empties the payer's account | 27 | 3.3% |
+| takes a large share of the payer's balance | 7 | 0.9% |
+
+**Reading.** For 95% of blocked transfers the main reason is "empties the payer's account",
+which is what an analyst would check first. Honest transfers that came closest are pushed up
+by time of day, amount or the payee's balance: weaker signals, which is why they stayed allowed.
