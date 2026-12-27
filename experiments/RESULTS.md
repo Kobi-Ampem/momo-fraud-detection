@@ -94,3 +94,35 @@ model, not a property of the data. The stable model relies on how the transfer r
 payer's balance: PaySim's fraud takes the whole balance (often exactly). A PR-AUC this close to
 1 says PaySim's fraud is easy to recognise from decision-time data, not that real mobile-money
 fraud is: the simulator gives every fraud the same signature.
+
+## 2026-12-02: experiment 2, the after-balance leak, and the hour
+
+- **Command.** `python scripts/leakage.py` (stable LightGBM settings from experiment 3a; logistic
+  regression as in 1a). Validation window. Then the after-balance LightGBM is given validation
+  rows as ledgr describes a transfer: after = before - amount for both parties, so both
+  balance errors are 0.
+
+| features | logistic val PR-AUC | LightGBM val PR-AUC |
+|---|---|---|
+| with after-balances | 0.9964 | 1.0000 |
+| deployable | 0.8792 | 0.9977 |
+| deployable without hour | 0.8510 | 0.9960 |
+
+The after-balance LightGBM, given the same validation transfers two ways:
+
+| input | PR-AUC | share of honest transfers scored >= 0.5 | recall at 0.5 |
+|---|---|---|---|
+| PaySim's after-balances | 1.0000 | 0.00% | 1.000 |
+| ledgr's after = before - amount | 0.6827 | 89.31% | 0.978 |
+
+**Reading.**
+- With PaySim's after-balances, both models are near perfect (LightGBM 1.0000). The leak is
+  the "balance error": PaySim's books add up for 98.5% of fraud and 6% of honest transfers.
+- Given the same transfers the way ledgr would send them, that model flags **89.31% of honest
+  transfers** as fraud (PR-AUC 0.68): every ledgr transfer has error 0, which the model learnt
+  means fraud. It would be worse than useless in production.
+- The deployable features, without the leak, reach 0.9977 (LightGBM); dropping the hour as
+  well costs 0.0017, inside the 0.002 noise floor from row order (experiment 3a). The served
+  model keeps the hour: it is honest decision-time data, but it does not carry the result.
+- The deployable LightGBM here (0.9977) and in experiment 1b (0.9999) differ only by the order
+  the training rows were loaded in: the noise floor again.

@@ -34,16 +34,16 @@ def main():
         "deployable": features.DEPLOYABLE,
         "deployable without hour": no_hour,
     }
-    print("| features | logistic val PR-AUC | LightGBM val PR-AUC | LightGBM best iteration |")
-    print("|---|---|---|---|")
+    print("| features | logistic val PR-AUC | LightGBM val PR-AUC |")
+    print("|---|---|---|")
     boosters = {}
     for name, cols in sets.items():
         idx = [features.AFTER_BALANCE.index(c) for c in cols]
         lr = models.logistic(train.X[:, idx], train.y).predict_proba(val.X[:, idx])[:, 1]
-        b = models.lgbm(train.X[:, idx], train.y, val.X[:, idx], val.y, cols)
+        b = models.lgbm(train.X[:, idx], train.y, cols)
         boosters[name] = b
         print(f"| {name} | {metrics.pr_auc(val.y, lr):.4f} | "
-              f"{metrics.pr_auc(val.y, b.predict(val.X[:, idx])):.4f} | {b.best_iteration} |")
+              f"{metrics.pr_auc(val.y, b.predict(val.X[:, idx])):.4f} |")
 
     b = boosters["with after-balances"]
     paysim, ledgr = b.predict(val.X), b.predict(ledgr_view(val.X))
