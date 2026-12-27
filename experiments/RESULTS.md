@@ -147,3 +147,43 @@ there is nothing for weighting to fix. Class weights also distort probabilities 
 fraud counts 564 times), which then needs undoing by calibration. Undersampling trains 8 times
 faster on a tenth of the rows. **Chosen: no weighting** (simplest, no distortion); training takes
 8 s, so speed does not decide it. A harder, real dataset could change this answer.
+
+## 2026-12-02: experiment 5, calibration
+
+- **Command.** `python scripts/calibrate.py`. Stable LightGBM; isotonic regression on its raw
+  score (log-odds), fitted on validation steps 401 to 475 (104,344 rows, 0.80% fraud) and checked
+  on steps 476 to 550 (54,308 rows, 1.38% fraud). 14 breakpoints. ECE: expected calibration
+  error, 10 equal-width bins.
+
+| score | ECE | mean score | observed fraud rate |
+|---|---|---|---|
+| model probability | 0.00089 | 0.0129 | 0.0138 |
+| isotonic | 0.00028 | 0.0137 | 0.0138 |
+
+Reliability on the check half, model probability then isotonic:
+
+| predicted range | rows | mean predicted | observed |
+|---|---|---|---|
+| 0 to 0.001 | 53,530 | 0.0000 | 0.0000 |
+| 0.001 to 0.01 | 4 | 0.0021 | 0.0000 |
+| 0.1 to 0.5 | 74 | 0.3397 | 0.7703 |
+| 0.5 to 0.9 | 55 | 0.7093 | 0.9091 |
+| 0.9 to 0.99 | 199 | 0.9718 | 0.9899 |
+| 0.99 to 1 | 446 | 0.9968 | 1.0000 |
+
+| predicted range | rows | mean predicted | observed |
+|---|---|---|---|
+| 0 to 0.001 | 53,515 | 0.0000 | 0.0000 |
+| 0.01 to 0.1 | 19 | 0.0296 | 0.0000 |
+| 0.1 to 0.5 | 18 | 0.4615 | 0.7778 |
+| 0.5 to 0.9 | 106 | 0.7912 | 0.8302 |
+| 0.99 to 1 | 650 | 1.0000 | 0.9969 |
+
+**Reading.** The model's own probabilities are already close (ECE 0.00089): almost every honest
+transfer scores below 0.001, almost every fraud above 0.9. Their weakness is the middle: scores
+between 0.1 and 0.5 are fraud 77% of the time, so the model is too timid there. Isotonic
+calibration cuts the ECE to 0.00028 and raises that band, at the cost of coarseness: 14
+breakpoints, and the top band says 1.0000 for transfers that were fraud 99.69% of the time.
+**Chosen: isotonic on the raw score.** The thresholds are chosen on calibrated scores of the
+check half; the test window is still untouched. The fraud rate shifts between windows (0.80% to
+1.38% here, 2.61% in test), so calibration will drift; the drift checks watch for it.
