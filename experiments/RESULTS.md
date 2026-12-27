@@ -244,3 +244,44 @@ score (3.52). On validation the review band between them is empty: it is exactly
 model has not seen, which is where a person should decide. The test window, with 2.6 times the
 fraud rate, shows whether anything lands there.
 **Chosen: review from raw -0.56, block from raw 3.52 (computed by `fraud.policy` on validation).**
+
+## 2026-12-02: the test window (steps 551 to 743), used once
+
+- **Command.** `python scripts/evaluate.py`. The served model is built by `fraud.pipeline`:
+  LightGBM on the training window; isotonic calibration and both thresholds from the validation
+  window. Nothing was tuned on the test window before this run.
+
+test: 82,221 transfers over 8.0 days, 2,148 fraud (2.61%) worth 3,321,969,136
+served thresholds (raw): review -0.56, block 3.52
+
+| model | test PR-AUC |
+|---|---|
+| no model (allow all) | 0.0261 |
+| PaySim flag rule | 0.0307 |
+| logistic regression | 0.9166 |
+| LightGBM, deployable (served) | 0.9999 |
+| LightGBM, with after-balances (not servable) | 1.0000 |
+
+| decision | transfers | per day | fraud | honest | fraud money |
+|---|---|---|---|---|---|
+| allow | 80,084 | 9959 | 11 | 80,073 | 399,045 |
+| review | 0 | 0 | 0 | 0 | 0 |
+| block | 2,137 | 266 | 2,137 | 0 | 3,321,570,091 |
+
+recall 0.9949, fraud money stopped 99.9880%, honest customers blocked 0
+calibration on test: ECE 0.00012, mean probability 0.0260 against fraud rate 0.0261
+
+**Reading.**
+- The served model (decision-time features only) stops 99.49% of frauds and 99.988% of fraud
+  money in a window it never saw, where fraud is 2.6 times as common as in validation, and
+  blocks no honest customer. PaySim makes this easy: the simulator's fraud almost always
+  drains the payer's balance.
+- Of the 11 frauds allowed, 10 have amount 0 (a known PaySim quirk: "fraud" that moves no
+  money, from accounts with balance 0). The one real miss took 399,045 from a balance of
+  10,399,045 (3.8%) at 22:00, unlike PaySim's usual fraud.
+- The review band (raw -0.56 to 3.52) stayed empty again: no test transfer scored in the gap the
+  model never saw. With PaySim, the review queue only matters when the scorer fails.
+- Calibration fitted on validation still holds on test despite the prior shift (ECE 0.00012;
+  mean probability 0.0260 against a fraud rate of 0.0261), because nearly every score is
+  close to 0 or 1.
+- The after-balance model's 1.0000 would not survive production (experiment 2).
