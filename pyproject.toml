@@ -1,0 +1,22 @@
+[project]
+name = "fraud"
+version = "0.1.0"
+description = "Mobile-money fraud detection on PaySim, served by a Rust scorer"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "pyarrow>=15",
+    "numpy>=1.26",
+    "lightgbm>=4.3",
+    "scikit-learn>=1.4",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["fraud"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
