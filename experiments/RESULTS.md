@@ -313,3 +313,53 @@ calibration on test: ECE 0.00012, mean probability 0.0260 against fraud rate 0.0
 **Reading.** For 95% of blocked transfers the main reason is "empties the payer's account",
 which is what an analyst would check first. Honest transfers that came closest are pushed up
 by time of day, amount or the payee's balance: weaker signals, which is why they stayed allowed.
+
+## 2026-12-02: experiment 6, drift alerts (PSI)
+
+- **Command.** `python scripts/drift_check.py`. Reference: training steps 1 to 200. PSI of every
+  deployable feature and of the served model's raw score, per 50-step window. Null windows:
+  training steps 201 to 400 (nothing changed on purpose). Real windows: validation and test.
+  Simulated: steps 351 to 400 with amounts multiplied (features recomputed) or the clock moved.
+  Alert statistic: the largest PSI across features and score.
+
+| window | rows | is_transfer | amount | payer_balance | payee_balance | amount_share | empties_payer | payee_empty | hour | raw score | max |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| null 201-250 | 377,431 | 0.000 | 0.004 | 0.002 | 0.001 | 0.000 | 0.000 | 0.000 | 0.036 | 0.001 | 0.036 |
+| null 251-300 | 357,785 | 0.000 | 0.019 | 0.002 | 0.001 | 0.002 | 0.000 | 0.000 | 0.062 | 0.003 | 0.062 |
+| null 301-350 | 380,409 | 0.000 | 0.012 | 0.002 | 0.010 | 0.002 | 0.000 | 0.000 | 0.030 | 0.004 | 0.030 |
+| null 351-400 | 368,583 | 0.000 | 0.003 | 0.002 | 0.006 | 0.001 | 0.000 | 0.001 | 0.029 | 0.001 | 0.029 |
+| real 401-450 | 96,619 | 0.000 | 0.022 | 0.001 | 0.006 | 0.004 | 0.000 | 0.001 | 1.714 | 0.038 | 1.714 |
+| real 451-500 | 19,624 | 0.016 | 0.014 | 0.018 | 0.015 | 0.022 | 0.015 | 0.011 | 0.616 | 0.014 | 0.616 |
+| real 501-550 | 42,409 | 0.007 | 0.008 | 0.007 | 0.008 | 0.008 | 0.007 | 0.004 | 0.739 | 0.012 | 0.739 |
+| real 551-600 | 38,671 | 0.007 | 0.007 | 0.022 | 0.012 | 0.024 | 0.015 | 0.009 | 0.271 | 0.013 | 0.271 |
+| real 601-650 | 9,265 | 0.012 | 0.013 | 0.060 | 0.033 | 0.089 | 0.034 | 0.035 | 0.243 | 0.050 | 0.243 |
+| real 651-700 | 29,068 | 0.014 | 0.001 | 0.019 | 0.010 | 0.021 | 0.017 | 0.012 | 0.750 | 0.015 | 0.750 |
+| real 701-743 | 5,217 | 0.002 | 0.006 | 0.649 | 0.232 | 0.732 | 0.527 | 0.189 | 1.086 | 0.201 | 1.086 |
+| sim amounts x1.05 | 368,583 | 0.000 | 0.003 | 0.002 | 0.006 | 0.001 | 0.000 | 0.001 | 0.029 | 0.001 | 0.029 |
+| sim amounts x1.1 | 368,583 | 0.000 | 0.007 | 0.002 | 0.006 | 0.002 | 0.001 | 0.001 | 0.029 | 0.002 | 0.029 |
+| sim amounts x1.25 | 368,583 | 0.000 | 0.043 | 0.002 | 0.006 | 0.007 | 0.002 | 0.001 | 0.029 | 0.007 | 0.043 |
+| sim amounts x1.5 | 368,583 | 0.000 | 0.150 | 0.002 | 0.006 | 0.020 | 0.004 | 0.001 | 0.029 | 0.025 | 0.150 |
+| sim clock +1 h | 368,583 | 0.000 | 0.003 | 0.002 | 0.006 | 0.001 | 0.000 | 0.001 | 0.153 | 0.003 | 0.153 |
+| sim clock +3 h | 368,583 | 0.000 | 0.003 | 0.002 | 0.006 | 0.001 | 0.000 | 0.001 | 0.745 | 0.120 | 0.745 |
+
+| alert level | null windows alerting (false alarms) | real windows alerting | simulated shifts caught |
+|---|---|---|---|
+| 0.05 | 1 of 4 | 7 of 7 | 3 of 6 |
+| 0.1 | 0 of 4 | 7 of 7 | 3 of 6 |
+| 0.2 | 0 of 4 | 7 of 7 | 1 of 6 |
+| 0.25 | 0 of 4 | 6 of 7 | 1 of 6 |
+| 0.5 | 0 of 4 | 5 of 7 | 1 of 6 |
+
+**Reading.**
+- Inside the training period the largest PSI is 0.062 (the hour, day to day). Every later window
+  is above 0.24, mostly in the hour: PaySim's later days have a different daily shape. The last
+  window (701 to 743) has also moved in balances (PSI 0.65 to 0.73).
+- **Chosen alert level: 0.1**, above the largest null value (0.062): no false alarm on the null
+  windows, all 7 real windows flagged. It happens to match the usual rule of thumb; here it is
+  backed by the null distribution.
+- Blind spot: amount inflation of 25% or less is not detected (amount PSI 0.043 at x1.25). Decile
+  bins over amounts spanning six orders of magnitude are blunt for small scale changes. The
+  model's score barely moves under inflation (score PSI 0.007 at x1.25), because its main
+  signal, the share of the payer's balance, does not depend on scale.
+- The score's own PSI stays below 0.05 in every window but the last: monitoring the score alone
+  would miss the hour shifts the features show.
