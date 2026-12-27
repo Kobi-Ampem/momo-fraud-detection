@@ -15,6 +15,7 @@ def test_lgbm_learns_synthetic_fraud(paysim_csv, tmp_path):
     data.prepare(paysim_csv, pq)
     train, val = dataset.load(pq, "train"), dataset.load(pq, "val")
     from fraud import features
-    booster = models.lgbm(train.X, train.y, val.X, val.y, features.DEPLOYABLE,
-                          params={"min_child_samples": 5}, rounds=200, patience=20)
+    booster = models.lgbm(train.X, train.y, features.DEPLOYABLE, params={"min_child_samples": 5},
+                          rounds=100)
     assert metrics.pr_auc(val.y, booster.predict(val.X)) > 0.8
+

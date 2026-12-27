@@ -55,3 +55,42 @@ PaySim spreads fraud evenly over the day while honest transfers almost stop betw
 07:00 (hour 4: 512 transfers, 274 of them fraud). That is partly how the simulator was built,
 so experiment 2 also trains without the hour, to show how much of the result depends on it.
 (`empties_payer` has little gain because `amount_share` already carries the same split.)
+
+**Correction (same day).** The 0.9805 above came from an unstable model: see experiment 3a and
+`docs/LOG.md`. Rerun with the fix: see below.
+
+## 2026-12-02: experiment 3a, LightGBM stability (regularisation)
+
+- **Command.** `python scripts/stability.py`. Deployable features; for each setting, three
+  trainings on the training window in different row orders, 400 rounds, validation PR-AUC by
+  scikit-learn at 50 to 400 rounds (mean, and spread = max - min across the three orders).
+  5 min 38 s, peak memory 1.0 GB.
+
+| setting | val PR-AUC at 50 | val PR-AUC at 100 | val PR-AUC at 200 | val PR-AUC at 400 | largest leaf | val scores = 1.0 |
+|---|---|---|---|---|---|---|
+| defaults (lambda_l2 0, min hessian 0.001) | 0.9485 (spread 0.0406) | 0.9097 (spread 0.1806) | 0.6803 (spread 0.7394) | 0.6053 (spread 0.6107) | 2,446,473 | 0.70% |
+| lambda_l2 1 | 0.9986 (spread 0.0024) | 0.9992 (spread 0.0023) | 0.9992 (spread 0.0023) | 0.9992 (spread 0.0023) | 14 | 0.00% |
+| lambda_l2 10 | 0.9989 (spread 0.0023) | 0.9989 (spread 0.0022) | 0.9992 (spread 0.0022) | 0.9992 (spread 0.0023) | 6 | 0.00% |
+| min hessian 1 | 0.9968 (spread 0.0015) | 0.9986 (spread 0.0025) | 0.9983 (spread 0.0023) | 0.9982 (spread 0.0024) | 22 | 0.00% |
+| lambda_l2 10, min hessian 1 | 0.9990 (spread 0.0023) | 0.9990 (spread 0.0021) | 0.9989 (spread 0.0022) | 0.9987 (spread 0.0021) | 6 | 0.00% |
+| max_delta_step 2 | 0.9879 (spread 0.0363) | 0.9992 (spread 0.0025) | 0.9992 (spread 0.0023) | 0.9992 (spread 0.0025) | 6 | 0.00% |
+
+**Reading.** With LightGBM's defaults the model is unusable here: the mean PR-AUC falls from
+0.949 at 50 trees to 0.605 at 400, and the three row orders disagree by up to 0.74. Every
+regularised setting fixes it: leaves stay at 6 to 22, no score saturates, PR-AUC is 0.998 to
+0.999 with a spread near 0.002, flat with more trees (`max_delta_step` 2 is slower to get
+there). **Chosen: `lambda_l2` 10, 200 rounds.** The remaining 0.002 spread from row order alone
+is the noise floor for comparing models below.
+
+## 2026-12-02: experiment 1b rerun, LightGBM with the fix
+
+- **Command.** `python scripts/train.py` (`lambda_l2` 10, 200 rounds, no early stopping).
+- **Result.** **Validation PR-AUC 0.9999**; trained in 8 s.
+- **Gain share.** amount_share 34.5%, payer_balance 30.0%, empties_payer 20.8%, amount 10.6%,
+  hour 3.5%, payee_balance 0.6%, is_transfer 0.0%, payee_empty 0.0%.
+
+**Reading.** The first run's "hour carries 60% of the gain" was an artefact of the exploding
+model, not a property of the data. The stable model relies on how the transfer relates to the
+payer's balance: PaySim's fraud takes the whole balance (often exactly). A PR-AUC this close to
+1 says PaySim's fraud is easy to recognise from decision-time data, not that real mobile-money
+fraud is: the simulator gives every fraud the same signature.
