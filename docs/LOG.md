@@ -38,3 +38,19 @@ Real bugs (symptom, root cause, fix, lesson) and failed ideas (with numbers), ne
   out of 6,362,620). Two full loads and trainings now give bit-identical raw scores.
 - **Lesson.** `ORDER BY` with ties is not an order. A model is reproducible only if its input
   order is.
+
+## 2 Dec 2026: failed idea, thresholds on a calibrated probability at the edge of the cost minimum
+
+- **What I tried.** Choose the review threshold where expected cost is lowest and the block
+  threshold where precision reaches 99%, both on isotonic-calibrated probabilities.
+- **Numbers.** The calibration had 3 to 14 levels; the chosen review and block thresholds were
+  equal (0.9965), leaving no review band, and the same at every review cost from 1 to 1,000 GHS.
+  With the validation halves swapped the levels moved (about 0.06 and 1.0 against 0.98 and
+  1.0), so the threshold depended on which half fitted the calibration.
+  Moving to raw scores, the cost minimum was flat across a gap (-4.63 to 3.52) and taking its
+  edge put the threshold on the lowest fraud; the block threshold fell below the review one.
+- **Fix.** Thresholds on the raw score; review at the middle of the minimum-cost gap (-0.56);
+  block from the lowest score at or above it with 99.9% precision (3.52). Chosen on either half
+  of validation and applied to the other: 100% of fraud money caught, 0 honest blocked.
+- **Lesson.** When data separates perfectly, "the optimum" is an interval; where you stand in it
+  is a decision about robustness, not something the data can choose for you.

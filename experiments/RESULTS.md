@@ -187,3 +187,60 @@ breakpoints, and the top band says 1.0000 for transfers that were fraud 99.69% o
 **Chosen: isotonic on the raw score.** The thresholds are chosen on calibrated scores of the
 check half; the test window is still untouched. The fraud rate shifts between windows (0.80% to
 1.38% here, 2.61% in test), so calibration will drift; the drift checks watch for it.
+
+## 2026-12-02: experiment 4, decision thresholds (three attempts)
+
+- **Command.** `python scripts/thresholds.py` (stable, reproducible LightGBM; validation window).
+- **Cost model (assumptions).** A missed fraud costs its amount; a review costs 20 GHS (about 10
+  minutes of an analyst); blocking needs 99.9% precision because blocking an honest customer is
+  worse than reviewing one. Review cost swept from 1 to 1,000.
+
+**Attempt 1 (failed): thresholds on the calibrated probability, edge of the cost minimum.** On
+the second half of validation the cost-optimal review threshold was 0.9965 at every review cost
+from 1 to 1,000, catching all 750 frauds with one false alarm, and equal to the block threshold:
+no review band at all. Swapping the halves, the isotonic levels moved (about 0.06 and 1.0 in one
+direction; 0.98 and 1.0 in the other), so the chosen threshold jumped from about 0.99 to 0.98
+depending on which half was used: the calibrated probability has only 3 to 14 levels and is too
+coarse to place thresholds on.
+
+**Attempt 2 (failed): raw score, edge of the cost minimum.** Validation is perfectly separable:
+every fraud with a non-zero amount scores at least 3.52 (raw log-odds), every honest transfer at
+most -4.63. The cost is flat across that gap, and taking the edge put the review threshold on
+the lowest fraud (3.52). The 0.99-precision block threshold (-6.36) fell below it.
+
+**Attempt 3 (chosen): raw score, middle of the gap, block above review.**
+
+validation: 158,652 transfers over 6.25 days, 1,588 fraud worth 2,451,003,230; frauds with amount 0: 2
+lowest raw score of a fraud with amount > 0: 3.52; highest raw score of an honest transfer: -4.63
+
+| review cost | review threshold (raw) | stopped per day (review or block) | recall | money caught | honest stopped per day |
+|---|---|---|---|---|---|
+| 1 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+| 5 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+| 20 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+| 50 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+| 200 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+| 1000 | -0.56 | 254 | 0.9987 | 100.0000% | 0.0 |
+
+(blocking starts at or above the review threshold, -0.56)
+| block precision target | block threshold (raw) | blocked per day | precision | recall | honest blocked |
+|---|---|---|---|---|---|
+| 0.9 | 3.52 | 254 | 1.0000 | 0.9987 | 0 |
+| 0.95 | 3.52 | 254 | 1.0000 | 0.9987 | 0 |
+| 0.99 | 3.52 | 254 | 1.0000 | 0.9987 | 0 |
+| 0.999 | 3.52 | 254 | 1.0000 | 0.9987 | 0 |
+
+Stability (review cost 20, block precision 0.999): chosen on one half, applied to the other
+| chosen on | review | block | other half: recall | money caught | stopped per day | honest blocked |
+|---|---|---|---|---|---|---|
+| steps 401-475 | -0.51 | 3.62 | 1.0000 | 100.0000% | 240 | 0 |
+| steps 476-550 | -1.29 | 3.52 | 0.9976 | 100.0000% | 268 | 0 |
+
+**Reading.** On PaySim's validation window the review cost does not matter at all (the same
+threshold from 1 to 1,000 GHS): fraud and honest transfers do not overlap. The middle of the gap
+(-0.56) is the robust choice; thresholds chosen on either half and applied to the other lose
+nothing (100% of fraud money caught, 0 honest blocked). Blocking starts at the lowest fraud
+score (3.52). On validation the review band between them is empty: it is exactly the region the
+model has not seen, which is where a person should decide. The test window, with 2.6 times the
+fraud rate, shows whether anything lands there.
+**Chosen: review from raw -0.56, block from raw 3.52 (computed by `fraud.policy` on validation).**
