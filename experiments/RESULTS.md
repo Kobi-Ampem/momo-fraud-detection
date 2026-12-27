@@ -39,3 +39,19 @@ decision-time features already ranks fraud well (0.879), mostly from "empties th
 the hour: in PaySim, fraud drains whole balances at any hour, honest transfers rarely do. With
 balanced class weights its 0.5 threshold flags 6,614 transfers to catch 1,561: the threshold
 needs choosing by cost, not left at 0.5.
+
+## 2026-12-02: experiment 1b, LightGBM (validation window only)
+
+- **Command.** `python scripts/train.py`. Deployable features; `num_leaves` 31, learning rate
+  0.05, `min_child_samples` 100, no class weighting; early stopping on validation PR-AUC with
+  patience 100.
+- **Result.** Best iteration 62; **validation PR-AUC 0.9805** (logistic regression 0.8792);
+  trained in 5 s, peak memory 1.0 GB.
+- **Gain share by feature.** hour 60.6%, amount_share 22.6%, amount 9.8%, payee_balance 5.2%,
+  payer_balance 0.9%, payee_empty 0.4%, is_transfer 0.3%, empties_payer 0.1%.
+
+**Reading.** Trees beat the linear model by 0.10 PR-AUC. But most of the gain is the hour:
+PaySim spreads fraud evenly over the day while honest transfers almost stop between 01:00 and
+07:00 (hour 4: 512 transfers, 274 of them fraud). That is partly how the simulator was built,
+so experiment 2 also trains without the hour, to show how much of the result depends on it.
+(`empties_payer` has little gain because `amount_share` already carries the same split.)
