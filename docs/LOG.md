@@ -24,3 +24,17 @@ Real bugs (symptom, root cause, fix, lesson) and failed ideas (with numbers), ne
   test on the exported model instead.
 - **Lesson.** When a metric moves with row order, look at the model, not the metric. Saturated
   probabilities turn a ranking metric into a tie-breaking lottery.
+
+## 2 Dec 2026: the pipeline gave different models on identical runs
+
+- **Symptom.** Running the threshold script twice gave different isotonic calibration levels
+  (0.0645 and 0.9965 in one run, 0.0625 and 0.9918 in the next) with no code change.
+- **Root cause.** `dataset.load` sorted by `step` only. Within a step, DuckDB returns rows in
+  whatever order its threads finish, so the training rows arrived in a different order each
+  run, and LightGBM's result depends slightly on row order (floating-point sums in a different
+  order; experiment 3a measured a 0.002 PR-AUC spread from order alone). Everything downstream
+  (calibration, thresholds) inherited the difference.
+- **Fix.** Sort by `step, nameOrig, nameDest, amount`, which is unique in PaySim (0 duplicates
+  out of 6,362,620). Two full loads and trainings now give bit-identical raw scores.
+- **Lesson.** `ORDER BY` with ties is not an order. A model is reproducible only if its input
+  order is.
