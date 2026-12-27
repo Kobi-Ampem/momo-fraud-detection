@@ -36,10 +36,33 @@ def expected_cost(y, score, amount, threshold: float, review_cost: float) -> flo
     return float(amount[(~flag) & (y == 1)].sum() + review_cost * flag.sum())
 
 
-def best_threshold(y, score, amount, review_cost: float, candidates=None) -> tuple[float, float]:
-    """The threshold with the lowest expected cost, among the distinct scores (or candidates)."""
-    if candidates is None:
-        candidates = np.unique(np.quantile(score, np.linspace(0, 1, 2001)))
-    costs = [expected_cost(y, score, amount, t, review_cost) for t in candidates]
-    i = int(np.argmin(costs))
-    return float(candidates[i]), float(costs[i])
+def cost_curve(y, score, amount, review_cost: float):
+    """Expected cost at every distinct threshold, in one pass (sorted, cumulative sums).
+
+    Returns (thresholds, costs): stopping everything with score >= thresholds[i] costs costs[i].
+    The last entry is "stop nothing" (threshold +inf).
+    """
+    y, score, amount = np.asarray(y), np.asarray(score, dtype=np.float64), np.asarray(amount)
+    order = np.argsort(-score, kind="stable")
+    s, fraud_amt = score[order], np.where(y[order] == 1, amount[order], 0.0)
+    caught = np.cumsum(fraud_amt)
+    flagged = np.arange(1, len(s) + 1)
+    last = np.r_[s[1:] != s[:-1], True]      # cut only between different scores
+    thresholds = np.r_[s[last], np.inf]
+    costs = np.r_[caught[-1] - caught[last] + review_cost * flagged[last], caught[-1]]
+    return thresholds, costs
+
+
+def best_threshold(y, score, amount, review_cost: float) -> tuple[float, float]:
+    """The lowest-cost threshold, placed in the middle of the gap it can move across.
+
+    Any threshold between a cut's score and the next lower distinct score flags the same
+    transfers at the same cost. Taking the midpoint (maximum margin) instead of the edge keeps
+    the threshold away from the scores it was fitted on, which matters when the next window's
+    scores shift.
+    """
+    thresholds, costs = cost_curve(y, score, amount, review_cost)
+    i = int(np.flatnonzero(costs == costs.min()).max())
+    if i + 1 >= len(thresholds) - 1:  # the cut is the lowest score, or "stop nothing"
+        return float(thresholds[i]), float(costs[i])
+    return float((thresholds[i] + thresholds[i + 1]) / 2), float(costs[i])

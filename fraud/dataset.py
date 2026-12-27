@@ -21,7 +21,7 @@ def load(parquet: Path, which: str, names: list[str] = features.DEPLOYABLE,
     con = con or data.connect()
     cols = con.execute(
         f"SELECT {', '.join(features.COLUMNS)}, isFraud, isFlaggedFraud "
-        f"FROM ({data.part(parquet, which, split)}) ORDER BY step"
+        f"FROM ({data.part(parquet, which, split)}) ORDER BY step, nameOrig, nameDest, amount"
     ).fetchnumpy()
     return Part(X=features.from_paysim(cols, names), y=np.asarray(cols["isFraud"], dtype=np.int8),
                 amount=np.asarray(cols["amount"]), step=np.asarray(cols["step"]),

@@ -22,20 +22,37 @@ LGBM_PARAMS = {
     "learning_rate": 0.05,
     "num_leaves": 31,
     "min_child_samples": 100,  # a leaf needs 100 rows: fraud is rare, small leaves overfit it
+    # Without an L2 penalty, near-pure fraud leaves get values in the millions (the gradient
+    # sum is divided by a tiny hessian sum), scores saturate at exactly 1.0, and the ranking
+    # among them is decided by tie order. Experiment 3a: 10 is stable (largest leaf 6).
+    "lambda_l2": 10.0,
     "verbose": -1,
     "seed": 0,
     "deterministic": True,
     "num_threads": 4,
 }
 
+# Validation PR-AUC is flat from 50 to 400 rounds once regularised (experiment 3a), so a fixed
+# count replaces early stopping on LightGBM's average precision, which chased noisy peaks.
+ROUNDS = 200
 
-def lgbm(X, y, X_val, y_val, names, params=None, weight=None, rounds: int = 2000,
-         patience: int = 100):
-    """LightGBM with early stopping on validation average precision (PR-AUC)."""
+
+def lgbm(X, y, names, params=None, weight=None, rounds: int = ROUNDS):
     import lightgbm as lgb
 
-    p = dict(LGBM_PARAMS, metric="average_precision", **(params or {}))
-    train = lgb.Dataset(X, y, weight=weight, feature_name=names, free_raw_data=True)
-    val = lgb.Dataset(X_val, y_val, reference=train)
-    return lgb.train(p, train, num_boost_round=rounds, valid_sets=[val],
-                     callbacks=[lgb.early_stopping(patience, verbose=False)])
+    p = dict(LGBM_PARAMS, **(params or {}))
+    return lgb.train(p, lgb.Dataset(X, y, weight=weight, feature_name=names), num_boost_round=rounds)
+
+
+def max_leaf(booster) -> float:
+    """The largest absolute leaf value in a LightGBM model."""
+    best = 0.0
+    for tree in booster.dump_model()["tree_info"]:
+        stack = [tree["tree_structure"]]
+        while stack:
+            n = stack.pop()
+            if "leaf_value" in n:
+                best = max(best, abs(n["leaf_value"]))
+            else:
+                stack += [n["left_child"], n["right_child"]]
+    return best

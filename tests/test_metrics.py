@@ -16,8 +16,13 @@ def test_at_threshold_and_cost():
     # Stopping everything costs 5 reviews; stopping nothing costs all the fraud.
     assert metrics.expected_cost(y, score, amount, 0.0, 20) == 100
     assert metrics.expected_cost(y, score, amount, 1.1, 20) == 1500
-    t, cost = metrics.best_threshold(y, score, amount, 20, candidates=np.array([0.0, 0.15, 0.5, 1.1]))
-    assert (t, cost) == (0.15, 60)  # stop the three highest: catches both frauds
+    t, cost = metrics.best_threshold(y, score, amount, 20)
+    # Stop the three highest (0.2 and up): catches both frauds. Any cut in (0.1, 0.2] does
+    # the same, so the threshold is the middle of that gap.
+    assert (t, cost) == (pytest.approx(0.15), 60)
+    thresholds, costs = metrics.cost_curve(y, score, amount, 20)
+    for t, c in zip(thresholds, costs):  # the fast curve agrees with the direct formula
+        assert c == metrics.expected_cost(y, score, amount, t, 20)
 
 
 def test_pr_auc_rewards_ranking_fraud_first():
