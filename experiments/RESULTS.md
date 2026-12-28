@@ -363,3 +363,115 @@ by time of day, amount or the payee's balance: weaker signals, which is why they
   signal, the share of the payer's balance, does not depend on scale.
 - The score's own PSI stays below 0.05 in every window but the last: monitoring the score alone
   would miss the hour shifts the features show.
+
+## 2026-12-02: the exported model
+
+- **Command.** `python scripts/export.py`.
+- **Bundle.** `lgbm-62498ddf5c`: 200 trees, 0.41 MB of JSON, largest leaf 6.38 (a test keeps it
+  under 50). Thresholds (raw log-odds): review -0.555, block 3.523; the calibrated probability at
+  the review threshold is 0.543.
+- **Parity set.** 1,000 test-window transfers written as ledgr events (300 fraud, 600 random
+  honest, the 100 honest transfers the model found most suspicious): decisions 701 allow,
+  0 review, 299 block. A plain-Python walk of the exported trees matches LightGBM's raw score on
+  all 1,000 within 1e-9, and features computed from the ledgr events equal those computed from
+  PaySim's columns.
+
+## 2026-12-02: experiment 7a, Rust against LightGBM (parity)
+
+- **Command.** `cargo test -- --nocapture` in `scorer/` (tests/parity.rs), on the 1,000 cases of
+  `model/parity.json`, from the ledgr events alone.
+
+| quantity | cases | largest difference from Python and LightGBM |
+|---|---|---|
+| 8 features from the ledgr event | 1,000 | 0 (bit for bit) |
+| raw score (sum of 200 trees) | 1,000 | 0 |
+| calibrated probability | 1,000 | 0 |
+| decision (allow, review, block) | 1,000 | all equal |
+| TreeSHAP contributions (8 per case) | 1,000 | 0 |
+| bias (expected raw score) | 1,000 | 0 |
+| top three reasons | 1,000 | all equal |
+
+**Reading.** Exact equality, not just closeness: the Rust code does the same floating-point
+operations in the same order as LightGBM and NumPy. It took one fix to get there (serde_json's
+default parser misread 48 feature values by one bit; `docs/LOG.md`). The deep plan's fallback
+(simpler path attributions if TreeSHAP parity failed) was not needed.
+
+## 2026-12-02: experiment 7b, scorer latency (first version)
+
+- **Commands.** `cargo run --release --bin bench` in `scorer/` (in process, the 1,000 parity
+  events x 20 rounds); then the release binary with `python scripts/http_bench.py` (keep-alive
+  clients in threads, 16,000 requests in total). Laptop, 12 threads, scorer and client on the
+  same machine; the Python client adds its own overhead to every request.
+
+| step | p50 us | p95 us | p99 us | max us |
+|---|---|---|---|---|
+| features + raw score | 3.7 | 8.2 | 14.5 | 50.6 |
+| TreeSHAP contributions | 1009.7 | 1081.6 | 1286.2 | 2542.7 |
+| whole answer (features, score, SHAP, reasons) | 1005.8 | 1081.1 | 1267.8 | 2641.2 |
+
+| clients | requests | requests/s | p50 ms | p95 ms | p99 ms | max ms |
+| 1 | 16,000 | 796 | 1.22 | 1.59 | 2.12 | 4.24 |
+| 8 | 16,000 | 2,351 | 2.95 | 6.65 | 8.05 | 11.45 |
+| 32 | 16,000 | 2,571 | 12.30 | 19.25 | 22.30 | 34.29 |
+
+**Reading.** The model itself is cheap: features and 200 trees in 3.7 us. TreeSHAP costs about
+1 ms per event, 270 times more, and sets the throughput: about 2,600 requests/s whatever the
+concurrency. Over HTTP the p95 is 1.6 ms for one client and 19 ms for 32 at once, inside the
+50 ms target and the 200 ms ledgr allows. The SHAP code copies the path into a new vector at
+every node it visits (thousands of allocations per event); that is the next thing to fix.
+
+## 2026-12-02: experiment 7b again, TreeSHAP without an allocation per node
+
+- **Change.** One buffer per event, each recursion level working in its own slice of it
+  (LightGBM's layout), instead of a new vector at every node. Same arithmetic in the same
+  order: the parity tests still show 0 difference from LightGBM. Trees: depth up to 15, mean
+  8.5 (LightGBM grows leaf-wise, so 31 leaves can be deep; TreeSHAP's cost grows with depth
+  squared).
+
+| step | p50 us | p95 us | p99 us | max us |
+|---|---|---|---|---|
+| features + raw score | 3.0 | 5.7 | 10.1 | 44.2 |
+| TreeSHAP contributions | 501.5 | 564.2 | 954.1 | 2179.1 |
+| whole answer (features, score, SHAP, reasons) | 493.5 | 559.8 | 956.8 | 2420.6 |
+
+| clients | requests | requests/s | p50 ms | p95 ms | p99 ms | max ms |
+| 1 | 16,000 | 1,368 | 0.71 | 0.86 | 1.56 | 3.12 |
+| 8 | 16,000 | 8,204 | 0.92 | 1.41 | 2.10 | 4.64 |
+| 32 | 16,000 | 8,133 | 3.41 | 7.67 | 10.20 | 18.70 |
+
+| clients | requests/s before | after | p95 ms before | after |
+|---|---|---|---|---|
+| 1 | 796 | 1,368 | 1.59 | 0.86 |
+| 8 | 2,351 | 8,204 | 6.65 | 1.41 |
+| 32 | 2,571 | 8,133 | 19.25 | 7.67 |
+
+**Reading.** In process, TreeSHAP went from 1,010 to 494 us (2 times). Over HTTP with several
+clients the gain is 3.2 times: thousands of small allocations per request from many threads
+were also contending in the allocator. The p95 for 32 concurrent clients is 7.7 ms, against a
+50 ms target and ledgr's 200 ms limit.
+
+## 2026-12-02: experiment 7c, ledgr calling the scorer, end to end
+
+- **Command.** `scripts/e2e_ledgr.sh ../ledgr 10000`: a fresh PostgreSQL (fsync on), ledgr's
+  `serve` and `loadgen` (10,000 TRANSFERs between 1,000 funded users, 50 clients), first without
+  a scorer, then with `-scorer-url` pointing at the release scorer. Then one transfer shaped like
+  PaySim fraud: 250,000 GHS, the whole balance of a funded account, to a new empty account.
+  Everything on this laptop.
+
+| run | transfers/s | p50 ms | p95 ms | p99 ms | max ms | non-201 |
+|---|---|---|---|---|---|---|
+| ledgr alone | 5,418 | 8.2 | 14.3 | 20.7 | 45.7 | 0 |
+| ledgr with the scorer | 3,630 | 13.3 | 19.2 | 25.2 | 43.8 | 0 |
+
+- Scorer answers stored by ledgr: 11,000 allow (the 10,000 transfers and the 1,000 funding
+  cash-ins); all 22,000 transfers across both runs posted.
+- The draining transfer: ledgr status **rejected**, scorer decision block, score 1.0000, reasons
+  "empties the payer's account", "takes a large share of the payer's balance", "payer's balance
+  before the transfer". The victim's balance stayed 25,000,000 pesewas. `ledgr reconcile`: ok.
+
+**Reading.** Scoring every transfer costs ledgr about 5 ms at p95 under this load (one extra
+HTTP call, with TreeSHAP), well inside the 200 ms limit, and a third of its throughput on a
+laptop where the database, ledgr, the scorer and the load generator all share 12 threads.
+The interface works as agreed: an allow posts, a block is recorded as rejected and no money
+moves. The first version of the script hung: a background server started inside `$(...)` kept
+the capture pipe open (fixed by starting it outside).
