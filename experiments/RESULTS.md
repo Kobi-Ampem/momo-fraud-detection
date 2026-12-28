@@ -449,3 +449,29 @@ every node it visits (thousands of allocations per event); that is the next thin
 clients the gain is 3.2 times: thousands of small allocations per request from many threads
 were also contending in the allocator. The p95 for 32 concurrent clients is 7.7 ms, against a
 50 ms target and ledgr's 200 ms limit.
+
+## 2026-12-02: experiment 7c, ledgr calling the scorer, end to end
+
+- **Command.** `scripts/e2e_ledgr.sh ../ledgr 10000`: a fresh PostgreSQL (fsync on), ledgr's
+  `serve` and `loadgen` (10,000 TRANSFERs between 1,000 funded users, 50 clients), first without
+  a scorer, then with `-scorer-url` pointing at the release scorer. Then one transfer shaped like
+  PaySim fraud: 250,000 GHS, the whole balance of a funded account, to a new empty account.
+  Everything on this laptop.
+
+| run | transfers/s | p50 ms | p95 ms | p99 ms | max ms | non-201 |
+|---|---|---|---|---|---|---|
+| ledgr alone | 5,418 | 8.2 | 14.3 | 20.7 | 45.7 | 0 |
+| ledgr with the scorer | 3,630 | 13.3 | 19.2 | 25.2 | 43.8 | 0 |
+
+- Scorer answers stored by ledgr: 11,000 allow (the 10,000 transfers and the 1,000 funding
+  cash-ins); all 22,000 transfers across both runs posted.
+- The draining transfer: ledgr status **rejected**, scorer decision block, score 1.0000, reasons
+  "empties the payer's account", "takes a large share of the payer's balance", "payer's balance
+  before the transfer". The victim's balance stayed 25,000,000 pesewas. `ledgr reconcile`: ok.
+
+**Reading.** Scoring every transfer costs ledgr about 5 ms at p95 under this load (one extra
+HTTP call, with TreeSHAP), well inside the 200 ms limit, and a third of its throughput on a
+laptop where the database, ledgr, the scorer and the load generator all share 12 threads.
+The interface works as agreed: an allow posts, a block is recorded as rejected and no money
+moves. The first version of the script hung: a background server started inside `$(...)` kept
+the capture pipe open (fixed by starting it outside).
