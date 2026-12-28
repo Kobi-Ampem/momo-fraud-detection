@@ -395,3 +395,27 @@ by time of day, amount or the payee's balance: weaker signals, which is why they
 operations in the same order as LightGBM and NumPy. It took one fix to get there (serde_json's
 default parser misread 48 feature values by one bit; `docs/LOG.md`). The deep plan's fallback
 (simpler path attributions if TreeSHAP parity failed) was not needed.
+
+## 2026-12-02: experiment 7b, scorer latency (first version)
+
+- **Commands.** `cargo run --release --bin bench` in `scorer/` (in process, the 1,000 parity
+  events x 20 rounds); then the release binary with `python scripts/http_bench.py` (keep-alive
+  clients in threads, 16,000 requests in total). Laptop, 12 threads, scorer and client on the
+  same machine; the Python client adds its own overhead to every request.
+
+| step | p50 us | p95 us | p99 us | max us |
+|---|---|---|---|---|
+| features + raw score | 3.7 | 8.2 | 14.5 | 50.6 |
+| TreeSHAP contributions | 1009.7 | 1081.6 | 1286.2 | 2542.7 |
+| whole answer (features, score, SHAP, reasons) | 1005.8 | 1081.1 | 1267.8 | 2641.2 |
+
+| clients | requests | requests/s | p50 ms | p95 ms | p99 ms | max ms |
+| 1 | 16,000 | 796 | 1.22 | 1.59 | 2.12 | 4.24 |
+| 8 | 16,000 | 2,351 | 2.95 | 6.65 | 8.05 | 11.45 |
+| 32 | 16,000 | 2,571 | 12.30 | 19.25 | 22.30 | 34.29 |
+
+**Reading.** The model itself is cheap: features and 200 trees in 3.7 us. TreeSHAP costs about
+1 ms per event, 270 times more, and sets the throughput: about 2,600 requests/s whatever the
+concurrency. Over HTTP the p95 is 1.6 ms for one client and 19 ms for 32 at once, inside the
+50 ms target and the 200 ms ledgr allows. The SHAP code copies the path into a new vector at
+every node it visits (thousands of allocations per event); that is the next thing to fix.
