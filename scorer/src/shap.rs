@@ -9,7 +9,7 @@
 
 use crate::model::{Bundle, Tree};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct PathElement {
     feature: i32,
     zero_fraction: f64,
@@ -17,22 +17,24 @@ struct PathElement {
     pweight: f64,
 }
 
-fn extend(path: &mut Vec<PathElement>, zero_fraction: f64, one_fraction: f64, feature: i32) {
-    let d = path.len();
-    path.push(PathElement {
+// The path of length `d + 1` lives in `path[..=d]`. Each recursion level works in its own
+// slice of one buffer allocated per event (LightGBM's layout), instead of copying the path into
+// a new vector at every node.
+
+fn extend(path: &mut [PathElement], d: usize, zero_fraction: f64, one_fraction: f64, feature: i32) {
+    path[d] = PathElement {
         feature,
         zero_fraction,
         one_fraction,
         pweight: if d == 0 { 1.0 } else { 0.0 },
-    });
+    };
     for i in (0..d).rev() {
         path[i + 1].pweight += one_fraction * path[i].pweight * (i + 1) as f64 / (d + 1) as f64;
         path[i].pweight = zero_fraction * path[i].pweight * (d - i) as f64 / (d + 1) as f64;
     }
 }
 
-fn unwind(path: &mut Vec<PathElement>, index: usize) {
-    let d = path.len() - 1;
+fn unwind(path: &mut [PathElement], d: usize, index: usize) {
     let (one, zero) = (path[index].one_fraction, path[index].zero_fraction);
     let mut next_one_portion = path[d].pweight;
     for i in (0..d).rev() {
@@ -49,11 +51,9 @@ fn unwind(path: &mut Vec<PathElement>, index: usize) {
         path[i].zero_fraction = path[i + 1].zero_fraction;
         path[i].one_fraction = path[i + 1].one_fraction;
     }
-    path.pop();
 }
 
-fn unwound_sum(path: &[PathElement], index: usize) -> f64 {
-    let d = path.len() - 1;
+fn unwound_sum(path: &[PathElement], d: usize, index: usize) -> f64 {
     let (one, zero) = (path[index].one_fraction, path[index].zero_fraction);
     let mut next_one_portion = path[d].pweight;
     let mut total = 0.0;
@@ -69,22 +69,27 @@ fn unwound_sum(path: &[PathElement], index: usize) -> f64 {
     total
 }
 
+/// `buf` holds the parent's path (length `d`) at its start; this level's path is built right
+/// after it, and the children's after that.
 #[allow(clippy::too_many_arguments)]
 fn recurse(
     tree: &Tree,
     x: &[f64; 8],
     phi: &mut [f64; 8],
     node: usize,
-    parent: &[PathElement],
+    buf: &mut [PathElement],
+    mut d: usize,
     zero_fraction: f64,
     one_fraction: f64,
     feature: i32,
 ) {
-    let mut path = parent.to_vec();
-    extend(&mut path, zero_fraction, one_fraction, feature);
+    let (parent, rest) = buf.split_at_mut(d);
+    rest[..d].copy_from_slice(parent);
+    let path = rest;
+    extend(path, d, zero_fraction, one_fraction, feature);
     if tree.left[node] < 0 {
-        for i in 1..path.len() {
-            let w = unwound_sum(&path, i);
+        for i in 1..=d {
+            let w = unwound_sum(path, d, i);
             let el = path[i];
             phi[el.feature as usize] += w * (el.one_fraction - el.zero_fraction) * tree.value[node];
         }
@@ -101,13 +106,31 @@ fn recurse(
     let (hot_zero, cold_zero) = (tree.count[hot] / w, tree.count[cold] / w);
     let (mut in_zero, mut in_one) = (1.0, 1.0);
     // A feature split on again further down: undo its earlier split, so it counts once.
-    if let Some(k) = path.iter().position(|p| p.feature == f) {
+    if let Some(k) = path[..=d].iter().position(|p| p.feature == f) {
         in_zero = path[k].zero_fraction;
         in_one = path[k].one_fraction;
-        unwind(&mut path, k);
+        unwind(path, d, k);
+        d -= 1;
     }
-    recurse(tree, x, phi, hot, &path, hot_zero * in_zero, in_one, f);
-    recurse(tree, x, phi, cold, &path, cold_zero * in_zero, 0.0, f);
+    recurse(
+        tree,
+        x,
+        phi,
+        hot,
+        path,
+        d + 1,
+        hot_zero * in_zero,
+        in_one,
+        f,
+    );
+    recurse(tree, x, phi, cold, path, d + 1, cold_zero * in_zero, 0.0, f);
+}
+
+fn depth(tree: &Tree, node: usize) -> usize {
+    if tree.left[node] < 0 {
+        return 0;
+    }
+    1 + depth(tree, tree.left[node] as usize).max(depth(tree, tree.right[node] as usize))
 }
 
 /// The expected raw score of one tree: its leaves weighted by training rows.
@@ -123,10 +146,13 @@ fn expected_value(tree: &Tree) -> f64 {
 pub fn contributions(b: &Bundle, x: &[f64; 8]) -> ([f64; 8], f64) {
     let mut phi = [0.0; 8];
     let mut bias = 0.0;
+    // Room for every level's path: lengths 1, 2, ..., depth + 2 (as LightGBM sizes it).
+    let longest = b.trees.iter().map(|t| depth(t, 0)).max().unwrap_or(0) + 2;
+    let mut buf = vec![PathElement::default(); longest * (longest + 1) / 2];
     for tree in &b.trees {
         bias += expected_value(tree);
         if tree.left[0] >= 0 {
-            recurse(tree, x, &mut phi, 0, &[], 1.0, 1.0, -1);
+            recurse(tree, x, &mut phi, 0, &mut buf, 0, 1.0, 1.0, -1);
         }
     }
     (phi, bias)

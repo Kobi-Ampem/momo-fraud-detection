@@ -419,3 +419,33 @@ default parser misread 48 feature values by one bit; `docs/LOG.md`). The deep pl
 concurrency. Over HTTP the p95 is 1.6 ms for one client and 19 ms for 32 at once, inside the
 50 ms target and the 200 ms ledgr allows. The SHAP code copies the path into a new vector at
 every node it visits (thousands of allocations per event); that is the next thing to fix.
+
+## 2026-12-02: experiment 7b again, TreeSHAP without an allocation per node
+
+- **Change.** One buffer per event, each recursion level working in its own slice of it
+  (LightGBM's layout), instead of a new vector at every node. Same arithmetic in the same
+  order: the parity tests still show 0 difference from LightGBM. Trees: depth up to 15, mean
+  8.5 (LightGBM grows leaf-wise, so 31 leaves can be deep; TreeSHAP's cost grows with depth
+  squared).
+
+| step | p50 us | p95 us | p99 us | max us |
+|---|---|---|---|---|
+| features + raw score | 3.0 | 5.7 | 10.1 | 44.2 |
+| TreeSHAP contributions | 501.5 | 564.2 | 954.1 | 2179.1 |
+| whole answer (features, score, SHAP, reasons) | 493.5 | 559.8 | 956.8 | 2420.6 |
+
+| clients | requests | requests/s | p50 ms | p95 ms | p99 ms | max ms |
+| 1 | 16,000 | 1,368 | 0.71 | 0.86 | 1.56 | 3.12 |
+| 8 | 16,000 | 8,204 | 0.92 | 1.41 | 2.10 | 4.64 |
+| 32 | 16,000 | 8,133 | 3.41 | 7.67 | 10.20 | 18.70 |
+
+| clients | requests/s before | after | p95 ms before | after |
+|---|---|---|---|---|
+| 1 | 796 | 1,368 | 1.59 | 0.86 |
+| 8 | 2,351 | 8,204 | 6.65 | 1.41 |
+| 32 | 2,571 | 8,133 | 19.25 | 7.67 |
+
+**Reading.** In process, TreeSHAP went from 1,010 to 494 us (2 times). Over HTTP with several
+clients the gain is 3.2 times: thousands of small allocations per request from many threads
+were also contending in the allocator. The p95 for 32 concurrent clients is 7.7 ms, against a
+50 ms target and ledgr's 200 ms limit.
