@@ -363,3 +363,15 @@ by time of day, amount or the payee's balance: weaker signals, which is why they
   signal, the share of the payer's balance, does not depend on scale.
 - The score's own PSI stays below 0.05 in every window but the last: monitoring the score alone
   would miss the hour shifts the features show.
+
+## 2026-12-02: the exported model
+
+- **Command.** `python scripts/export.py`.
+- **Bundle.** `lgbm-62498ddf5c`: 200 trees, 0.41 MB of JSON, largest leaf 6.38 (a test keeps it
+  under 50). Thresholds (raw log-odds): review -0.555, block 3.523; the calibrated probability at
+  the review threshold is 0.543.
+- **Parity set.** 1,000 test-window transfers written as ledgr events (300 fraud, 600 random
+  honest, the 100 honest transfers the model found most suspicious): decisions 701 allow,
+  0 review, 299 block. A plain-Python walk of the exported trees matches LightGBM's raw score on
+  all 1,000 within 1e-9, and features computed from the ledgr events equal those computed from
+  PaySim's columns.
