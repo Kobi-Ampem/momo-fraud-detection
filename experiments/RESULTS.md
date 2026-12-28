@@ -375,3 +375,23 @@ by time of day, amount or the payee's balance: weaker signals, which is why they
   0 review, 299 block. A plain-Python walk of the exported trees matches LightGBM's raw score on
   all 1,000 within 1e-9, and features computed from the ledgr events equal those computed from
   PaySim's columns.
+
+## 2026-12-02: experiment 7a, Rust against LightGBM (parity)
+
+- **Command.** `cargo test -- --nocapture` in `scorer/` (tests/parity.rs), on the 1,000 cases of
+  `model/parity.json`, from the ledgr events alone.
+
+| quantity | cases | largest difference from Python and LightGBM |
+|---|---|---|
+| 8 features from the ledgr event | 1,000 | 0 (bit for bit) |
+| raw score (sum of 200 trees) | 1,000 | 0 |
+| calibrated probability | 1,000 | 0 |
+| decision (allow, review, block) | 1,000 | all equal |
+| TreeSHAP contributions (8 per case) | 1,000 | 0 |
+| bias (expected raw score) | 1,000 | 0 |
+| top three reasons | 1,000 | all equal |
+
+**Reading.** Exact equality, not just closeness: the Rust code does the same floating-point
+operations in the same order as LightGBM and NumPy. It took one fix to get there (serde_json's
+default parser misread 48 feature values by one bit; `docs/LOG.md`). The deep plan's fallback
+(simpler path attributions if TreeSHAP parity failed) was not needed.

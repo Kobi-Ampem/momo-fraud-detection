@@ -4,6 +4,7 @@ use momo_scorer::{
     event::Event,
     features,
     model::{Bundle, Decision},
+    shap,
 };
 use serde::Deserialize;
 
@@ -14,6 +15,9 @@ pub struct Case {
     pub raw: f64,
     pub probability: f64,
     pub decision: String,
+    pub contributions: Vec<f64>,
+    pub bias: f64,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,4 +68,32 @@ fn raw_scores_probabilities_and_decisions_match() {
         assert_eq!(b.decide(raw), want);
     }
     println!("largest raw score difference from LightGBM: {worst:e}");
+}
+
+#[test]
+fn treeshap_matches_lightgbm() {
+    let b = bundle();
+    let (mut worst_phi, mut worst_bias) = (0.0f64, 0.0f64);
+    for c in &parity().cases {
+        let x = features::from_event(&c.event).unwrap();
+        let (phi, bias) = shap::contributions(&b, &x);
+        worst_bias = worst_bias.max((bias - c.bias).abs());
+        for (got, want) in phi.iter().zip(&c.contributions) {
+            worst_phi = worst_phi.max((got - want).abs());
+        }
+        let sum: f64 = phi.iter().sum::<f64>() + bias;
+        assert!(
+            (sum - b.raw(&x)).abs() < 1e-9,
+            "txn {}: contributions do not add up",
+            c.event.txn_id
+        );
+        assert_eq!(
+            shap::top_reasons(&b, &phi, 3),
+            c.reasons,
+            "txn {}",
+            c.event.txn_id
+        );
+    }
+    println!("largest contribution difference {worst_phi:e}, bias difference {worst_bias:e}");
+    assert!(worst_phi < 1e-9 && worst_bias < 1e-9);
 }
