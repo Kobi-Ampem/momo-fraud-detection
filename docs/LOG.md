@@ -54,3 +54,18 @@ Real bugs (symptom, root cause, fix, lesson) and failed ideas (with numbers), ne
   of validation and applied to the other: 100% of fraud money caught, 0 honest blocked.
 - **Lesson.** When data separates perfectly, "the optimum" is an interval; where you stand in it
   is a decision about robustness, not something the data can choose for you.
+
+## 2 Dec 2026: serde_json read some floats one bit wrong
+
+- **Symptom.** The first Rust parity test failed on case 12: the Rust feature `amount_share`
+  was 1.8719126150337975 and the expected value from `model/parity.json` 1.8719126150337977.
+- **Root cause.** Not the division: Python and Rust both compute ...975, as IEEE 754 requires.
+  The file says ...975 too. serde_json's default float parser is fast but not always correctly
+  rounded, and read the file's ...975 as ...977. Without the fix it misread 48 of the 8,000
+  feature values in the parity set (48 of 1,000 cases). The same parser would read every tree
+  threshold and leaf value in the model bundle, so splits near a threshold could go the wrong
+  way.
+- **Fix.** serde_json's `float_roundtrip` feature (correctly rounded parsing). All 1,000 cases
+  now match bit for bit.
+- **Lesson.** "Parse a float" is not one operation; exact round-tripping is a feature you have
+  to ask for. Bit-for-bit parity tests find this; tolerance-based ones would have hidden it.
