@@ -1,17 +1,29 @@
 //! The Rust scorer against LightGBM, on the 1,000 cases in model/parity.json.
 
-use momo_scorer::{event::Event, features};
+use momo_scorer::{
+    event::Event,
+    features,
+    model::{Bundle, Decision},
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub struct Case {
     pub event: Event,
     pub features: Vec<f64>,
+    pub raw: f64,
+    pub probability: f64,
+    pub decision: String,
 }
 
 #[derive(Deserialize)]
 pub struct Parity {
     pub cases: Vec<Case>,
+}
+
+pub fn bundle() -> Bundle {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../model/bundle.json");
+    Bundle::from_json(&std::fs::read_to_string(path).expect("model/bundle.json")).unwrap()
 }
 
 pub fn parity() -> Parity {
@@ -27,4 +39,29 @@ fn features_equal_pythons_bit_for_bit() {
         let got = features::from_event(&c.event).unwrap();
         assert_eq!(got.to_vec(), c.features, "txn {}", c.event.txn_id);
     }
+}
+
+#[test]
+fn raw_scores_probabilities_and_decisions_match() {
+    let b = bundle();
+    let mut worst = 0.0f64;
+    for c in &parity().cases {
+        let x = features::from_event(&c.event).unwrap();
+        let raw = b.raw(&x);
+        worst = worst.max((raw - c.raw).abs());
+        assert!(
+            (raw - c.raw).abs() < 1e-9,
+            "txn {}: {raw} against {}",
+            c.event.txn_id,
+            c.raw
+        );
+        assert_eq!(b.probability(raw), c.probability, "txn {}", c.event.txn_id);
+        let want = match c.decision.as_str() {
+            "allow" => Decision::Allow,
+            "review" => Decision::Review,
+            _ => Decision::Block,
+        };
+        assert_eq!(b.decide(raw), want);
+    }
+    println!("largest raw score difference from LightGBM: {worst:e}");
 }
