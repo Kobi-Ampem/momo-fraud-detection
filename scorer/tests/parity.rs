@@ -4,7 +4,7 @@ use momo_scorer::{
     event::Event,
     features,
     model::{Bundle, Decision},
-    shap,
+    score, shap,
 };
 use serde::Deserialize;
 
@@ -96,4 +96,46 @@ fn treeshap_matches_lightgbm() {
     }
     println!("largest contribution difference {worst_phi:e}, bias difference {worst_bias:e}");
     assert!(worst_phi < 1e-9 && worst_bias < 1e-9);
+}
+
+#[test]
+fn answers_match_and_unscored_types_are_allowed() {
+    let b = bundle();
+    for c in &parity().cases {
+        let a = score::score(&b, &c.event).unwrap();
+        assert_eq!(
+            (a.txn_id.as_str(), a.score, a.decision),
+            (c.event.txn_id.as_str(), c.probability, c.decision.as_str())
+        );
+        assert_eq!(a.reasons, c.reasons);
+        assert_eq!(a.model_version, b.model_version);
+    }
+    let mut e = parity().cases.remove(0).event;
+    for kind in ["CASH_IN", "PAYMENT", "DEBIT"] {
+        e.kind = kind.into();
+        let a = score::score(&b, &e).unwrap();
+        assert_eq!((a.decision, a.score, a.reasons.len()), ("allow", 0.0, 1));
+    }
+}
+
+#[test]
+fn invalid_events_are_refused() {
+    let b = bundle();
+    let good = parity().cases.remove(0).event;
+    type Change = Box<dyn Fn(&mut Event)>;
+    let cases: Vec<(&str, Change)> = vec![
+        ("empty txn_id", Box::new(|e| e.txn_id.clear())),
+        ("unknown type", Box::new(|e| e.kind = "GIFT".into())),
+        ("currency", Box::new(|e| e.currency = "USD".into())),
+        ("negative amount", Box::new(|e| e.amount_minor = -1)),
+        (
+            "local time",
+            Box::new(|e| e.created_at = "2026-12-21T10:00:00+01:00".into()),
+        ),
+    ];
+    for (name, change) in cases {
+        let mut e = good.clone();
+        change(&mut e);
+        assert!(score::score(&b, &e).is_err(), "{name}");
+    }
 }

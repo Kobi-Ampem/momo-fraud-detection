@@ -4,4 +4,5 @@
 pub mod event;
 pub mod features;
 pub mod model;
+pub mod score;
 pub mod shap;
